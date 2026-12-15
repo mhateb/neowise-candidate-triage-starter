@@ -54,7 +54,7 @@ async function handleTriage(request, response) {
   return json(response, 200, await triage(body.text));
 }
 
-createServer(async (request, response) => {
+export const server = createServer(async (request, response) => {
   if (request.method === "GET" && request.url === "/") {
     response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     response.end(html);
