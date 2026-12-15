@@ -2,6 +2,11 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { classify } from "./mock-ai.mjs";
 
+const AI_TIMEOUT_MS = 300;
+const ALLOWED_TOPICS = new Set(["delivery", "pricing", "other"]);
+const INVALID_INPUT = { status: "invalid_input" };
+const MANUAL_REVIEW = { status: "manual_review", topic: null, draft: null };
+
 const html = await readFile(new URL("./index.html", import.meta.url));
 
 function json(response, status, body) {
@@ -9,12 +14,44 @@ function json(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+function isNonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isValidAiResult(result) {
+  return ALLOWED_TOPICS.has(result?.topic) && isNonEmptyString(result?.draft);
+}
+
+async function triage(text) {
+  let result;
+  try {
+    const raw = await classify(text, { signal: AbortSignal.timeout(AI_TIMEOUT_MS) });
+    result = JSON.parse(raw);
+  } catch {
+    return MANUAL_REVIEW;
+  }
+
+  if (!isValidAiResult(result)) {
+    return MANUAL_REVIEW;
+  }
+  return { status: "ready", topic: result.topic, draft: result.draft };
+}
+
 async function handleTriage(request, response) {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
-  const { text } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  const result = JSON.parse(await classify(text));
-  return json(response, 200, { status: "ready", ...result });
+
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    return json(response, 400, INVALID_INPUT);
+  }
+
+  if (!isNonEmptyString(body?.text)) {
+    return json(response, 400, INVALID_INPUT);
+  }
+  return json(response, 200, await triage(body.text));
 }
 
 createServer(async (request, response) => {
